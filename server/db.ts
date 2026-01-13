@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users } from "../drizzle/schema";
+import { InsertUser, users, employees, type Employee } from "../drizzle/schema";
 import { ENV } from './_core/env';
+import { scryptSync, randomBytes } from "crypto";
 
 let _db: ReturnType<typeof drizzle> | null = null;
 
@@ -87,6 +88,63 @@ export async function getUserByOpenId(openId: string) {
   const result = await db.select().from(users).where(eq(users.openId, openId)).limit(1);
 
   return result.length > 0 ? result[0] : undefined;
+}
+
+/**
+ * Hash a password using scrypt
+ */
+export function hashPassword(password: string): string {
+  const salt = randomBytes(16).toString("hex");
+  const hash = scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${hash}`;
+}
+
+/**
+ * Verify a password against a hash
+ */
+export function verifyPassword(password: string, hash: string): boolean {
+  const [salt, storedHash] = hash.split(":");
+  if (!salt || !storedHash) return false;
+  const computedHash = scryptSync(password, salt, 64).toString("hex");
+  return computedHash === storedHash;
+}
+
+/**
+ * Get employee by username
+ */
+export async function getEmployeeByUsername(username: string): Promise<Employee | undefined> {
+  const db = await getDb();
+  if (!db) {
+    console.warn("[Database] Cannot get employee: database not available");
+    return undefined;
+  }
+
+  const result = await db
+    .select()
+    .from(employees)
+    .where(eq(employees.username, username))
+    .limit(1);
+
+  return result.length > 0 ? result[0] : undefined;
+}
+
+/**
+ * Authenticate employee with username and password
+ */
+export async function authenticateEmployee(
+  username: string,
+  password: string
+): Promise<Employee | null> {
+  const employee = await getEmployeeByUsername(username);
+  if (!employee || !employee.isActive) {
+    return null;
+  }
+
+  if (!verifyPassword(password, employee.passwordHash)) {
+    return null;
+  }
+
+  return employee;
 }
 
 // TODO: add feature queries here as your schema grows.
